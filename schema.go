@@ -1,6 +1,9 @@
 package graphql
 
-import "sync/atomic"
+import (
+	"errors"
+	"sync/atomic"
+)
 
 type SchemaConfig struct {
 	Query        *Object
@@ -278,15 +281,38 @@ func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[
 	return impls
 }
 
+// ErrAppendTypeInProgress is returned by Schema.AppendType when it is called
+// while another AppendType is in progress on the same schema, as from the
+// fields thunk of a type being appended. Append the type from outside type
+// definitions instead. It is not a lock: AppendType is still not safe to call
+// from several goroutines at once, or while queries run.
+var ErrAppendTypeInProgress = errors.New("graphql: AppendType called while another AppendType is in progress on the same schema")
+
 //Edited. To check add Types at RunTime..
 //Append Runtime schema to typeMap
 func (gq *Schema) AppendType(objectType Type) error {
+	if gq.possibleTypes == nil {
+		gq.possibleTypes = &possibleTypeIndex{}
+	}
+	// A definition callback, such as a fields thunk, runs while its type is
+	// being appended; an AppendType from there would see a schema in the
+	// middle of a change.
+	index := gq.possibleTypes
+	if index.appending {
+		return ErrAppendTypeInProgress
+	}
+	// The flag is cleared on the index it was set on, which a callback cannot
+	// swap out, and it covers Error too, which a Type may implement.
+	index.appending = true
+	defer func() { index.appending = false }()
 	if objectType.Error() != nil {
 		return objectType.Error()
 	}
+	// After Error, which may have changed the schema value.
 	if gq.typeMap == nil {
 		gq.typeMap = TypeMap{}
 	}
+
 	// The types added to the type map are taken out again when the type is
 	// rejected, so that the schema is left as it was.
 	var added []string
@@ -369,6 +395,9 @@ func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bo
 // nothing writes to a published map, so concurrent executions can read it.
 type possibleTypeIndex struct {
 	names atomic.Pointer[map[string]possibleTypeEntry]
+	// appending tells that an AppendType is in progress on the schema. It
+	// lives here because this struct is what the copies of a schema share.
+	appending bool
 }
 
 // possibleTypeEntry records the abstract type it was built from, so that a
