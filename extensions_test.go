@@ -67,6 +67,107 @@ func TestExtensionInitPanic(t *testing.T) {
 	}
 }
 
+// A panic with a value that is not an error is reported like an error panic:
+// the message is "<extension>.<hook>: boom", and the effect on the response is
+// the one the Extensions guide lists for that hook.
+func TestExtensionPanicStringInEachHook(t *testing.T) {
+	boom := func() { panic("boom") }
+	tests := []struct {
+		name     string
+		hook     string
+		setup    func(ext *testExt)
+		wantData interface{}
+	}{
+		{"Init", "Init", func(ext *testExt) {
+			ext.initFn = func(ctx context.Context, p *graphql.Params) context.Context {
+				boom()
+				return ctx
+			}
+		}, nil},
+		{"ParseDidStart", "ParseDidStart", func(ext *testExt) {
+			ext.parseDidStartFn = func(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+				boom()
+				return ctx, nil
+			}
+		}, nil},
+		{"ParseFinishFunc", "ParseFinishFunc", func(ext *testExt) {
+			ext.parseDidStartFn = func(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+				return ctx, func(err error) { boom() }
+			}
+		}, nil},
+		{"ValidationDidStart", "ValidationDidStart", func(ext *testExt) {
+			ext.validationDidStartFn = func(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+				boom()
+				return ctx, nil
+			}
+		}, nil},
+		{"ValidationFinishFunc", "ValidationFinishFunc", func(ext *testExt) {
+			ext.validationDidStartFn = func(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+				return ctx, func([]gqlerrors.FormattedError) { boom() }
+			}
+		}, nil},
+		{"ExecutionDidStart", "ExecutionDidStart", func(ext *testExt) {
+			ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+				boom()
+				return ctx, nil
+			}
+		}, nil},
+		{"ExecutionFinishFunc", "ExecutionFinishFunc", func(ext *testExt) {
+			ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+				return ctx, func(*graphql.Result) { boom() }
+			}
+		}, map[string]interface{}{"a": "foo"}},
+		{"ResolveFieldDidStart", "ResolveFieldDidStart", func(ext *testExt) {
+			ext.resolveFieldDidStartFn = func(ctx context.Context, i *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+				boom()
+				return ctx, nil
+			}
+		}, map[string]interface{}{"a": "foo"}},
+		{"ResolveFieldFinishFunc", "ResolveFieldFinishFunc", func(ext *testExt) {
+			ext.resolveFieldDidStartFn = func(ctx context.Context, i *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+				return ctx, func(interface{}, error) { boom() }
+			}
+		}, map[string]interface{}{"a": "foo"}},
+		{"GetResult", "GetResult", func(ext *testExt) {
+			ext.hasResultFn = func() bool { return true }
+			ext.getResultFn = func(context.Context) interface{} {
+				boom()
+				return nil
+			}
+		}, map[string]interface{}{"a": "foo"}},
+		{"HasResult", "GetResult", func(ext *testExt) {
+			ext.hasResultFn = func() bool {
+				boom()
+				return false
+			}
+		}, map[string]interface{}{"a": "foo"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ext := newtestExt("testExt")
+			tt.setup(ext)
+			schema := tinit(t)
+			schema.AddExtensions(ext)
+
+			result := graphql.Do(graphql.Params{
+				Schema:        schema,
+				RequestString: `query Example { a }`,
+			})
+
+			if len(result.Errors) != 1 {
+				t.Fatalf("Expected one error, got %v", result.Errors)
+			}
+			want := fmt.Sprintf("testExt.%s: boom", tt.hook)
+			if result.Errors[0].Message != want {
+				t.Fatalf("Expected error %q, got %q", want, result.Errors[0].Message)
+			}
+			if !reflect.DeepEqual(tt.wantData, result.Data) {
+				t.Fatalf("Unexpected data, Diff: %v", testutil.Diff(tt.wantData, result.Data))
+			}
+		})
+	}
+}
+
 func TestExtensionParseDidStartPanic(t *testing.T) {
 	ext := newtestExt("testExt")
 	ext.parseDidStartFn = func(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
