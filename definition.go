@@ -311,41 +311,10 @@ func (st *Scalar) Error() error {
 	return st.err
 }
 
-// Object Type Definition
+// Object describes a GraphQL object type: a name and its fields.
 //
-// Almost all of the GraphQL types you define will be object  Object types
-// have a name, but most importantly describe their fields.
-// Example:
-//
-//	var AddressType = new Object({
-//	  name: 'Address',
-//	  fields: {
-//	    street: { type: String },
-//	    number: { type: Int },
-//	    formatted: {
-//	      type: String,
-//	      resolve(obj) {
-//	        return obj.number + ' ' + obj.street
-//	      }
-//	    }
-//	  }
-//	});
-//
-// When two types need to refer to each other, or a type needs to refer to
-// itself in a field, you can use a function expression (aka a closure or a
-// thunk) to supply the fields lazily.
-//
-// Example:
-//
-//	var PersonType = new Object({
-//	  name: 'Person',
-//	  fields: () => ({
-//	    name: { type: String },
-//	    bestFriend: { type: PersonType },
-//	  })
-//	});
-//
-// /
+// Use [FieldsThunk] when the fields refer to the object itself or to another
+// type that has not yet been constructed.
 type Object struct {
 	PrivateName        string `json:"name"`
 	PrivateDescription string `json:"description"`
@@ -903,26 +872,8 @@ func (it *Interface) Error() error {
 	return it.err
 }
 
-// Union Type Definition
-//
-// When a field can return one of a heterogeneous set of types, a Union type
-// is used to describe what types are possible as well as providing a function
-// to determine which type is actually used when the field is resolved.
-//
-// Example:
-//
-//	var PetType = new Union({
-//	  name: 'Pet',
-//	  types: [ DogType, CatType ],
-//	  resolveType(value) {
-//	    if (value instanceof Dog) {
-//	      return DogType;
-//	    }
-//	    if (value instanceof Cat) {
-//	      return CatType;
-//	    }
-//	  }
-//	});
+// Union describes a type that can resolve to any one of a set of object types.
+// A ResolveType function can choose the concrete type for a resolved value.
 type Union struct {
 	PrivateName        string `json:"name"`
 	PrivateDescription string `json:"description"`
